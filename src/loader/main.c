@@ -9,6 +9,7 @@ extern uint32_t shim_poll(uint32_t *, uint8_t *);
 extern uint32_t shim_pio(uint8_t *, uint32_t, uint8_t *);
 extern void jvs_hook(void);
 extern void projA_hook(void), projB_hook(void), dma_hook(void);
+extern uint32_t yoko_pvr_write(uint32_t, uint32_t);
 extern int menu(void);
 extern void chain_trizeal(void);
 extern char chain_lma[], chain_size[], menubss_start[], menubss_end[];
@@ -64,6 +65,8 @@ int main(void)
 		jump_to(0x8c02c710, (uint32_t)projA_hook);
 		jump_to(0x8c02d194, (uint32_t)projB_hook);
 		jump_to(0x8c039980, (uint32_t)dma_hook);
+		U16(0x8c039120) = 0xD003; U16(0x8c039122) = 0x402B; U16(0x8c039124) = 0x0009;   /* PVR register writes */
+		U32(0x8c039130) = (uint32_t)yoko_pvr_write;
 	}
 	enter_game(0x8c021000);
 	return 0;

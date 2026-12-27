@@ -92,5 +92,7 @@ _dma_hook:
 k_turn:	.long _turn_records
 k_pre:	.long _ta_dma_pre
 k_backA: .long 0x8c02c71c
+k_retA:	.long 0x8c02d01c
+k_retB:	.long 0x8c02d8d8
 k_backB: .long 0x8c02d1a0
 k_backD: .long 0x8c03998c
