@@ -45,8 +45,8 @@ free play is off).
 - Tested in Flycast. Real hardware has not been tested yet; reports welcome.
 - How it works: a small loader replaces Trizeal's boot program. For Exzeal it loads the arcade program from the
   disc and patches the few places that touch NAOMI-only hardware (cart reads become GD-ROM reads, the JVS I/O board
-  becomes the Dreamcast pad, free play is set in the game settings). Horizontal mode renders the game into a
-  texture and turns it upright with one extra polygon each frame. For Trizeal it simply boots the original
+  becomes the Dreamcast pad, free play is set in the game settings). Horizontal mode turns every screen position the
+  game sends to the graphics chip a quarter turn, so it costs nothing extra. For Trizeal it simply boots the original
   program. Source: `src/loader` (the loader, menu and shims, built with `sh-elf-gcc`: run `python3 ../tools/gen_assets.py assets.h` then `make`) and `src/tools/gen_assets.py` (menu picture and font).
 - Thanks to CaptainKoffski's naomi2dreamcast research and naomi-dc-port-kit (MIT), which pointed the way.
 

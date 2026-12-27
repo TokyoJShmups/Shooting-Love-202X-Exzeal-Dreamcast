@@ -8,8 +8,7 @@ extern void shim_wait(uint32_t, uint8_t *);
 extern uint32_t shim_poll(uint32_t *, uint8_t *);
 extern uint32_t shim_pio(uint8_t *, uint32_t, uint8_t *);
 extern void jvs_hook(void);
-extern uint32_t pvr_write(uint32_t, uint32_t);
-extern uint32_t chain_hook(uint32_t);
+extern void projA_hook(void), projB_hook(void), dma_hook(void);
 extern int menu(void);
 extern void chain_trizeal(void);
 extern char chain_lma[], chain_size[], menubss_start[], menubss_end[];
@@ -61,10 +60,10 @@ int main(void)
 	U32(0x8c11c818) = 0xacfff000; U32(0x8c11c828) = 0x8cfff000;   /* reset stub copied to the top of RAM */
 	for (uint32_t a = 0x8c1521b0; a < 0x8c1521b0 + 0x60c; a += 4)
 		if ((U32(a) & 0xfffff000u) == 0x8dfff000u) U32(a) -= 0x01000000u;
-	if (*(volatile uint8_t *)0xac017f01) {             /* horizontal screen: the game's PVR register writes -> pvr_write */
-		U16(0x8c039120) = 0xD003; U16(0x8c039122) = 0x402B; U16(0x8c039124) = 0x0009;
-		U32(0x8c039130) = (uint32_t)pvr_write;
-		jump_to(0x8c030864, (uint32_t)chain_hook);      /* interrupt chain: run the turning pass at render-done */
+	if (*(volatile uint8_t *)0xac017f01) {             /* horizontal screen: turn the game's geometry on its way to the PVR */
+		jump_to(0x8c02c710, (uint32_t)projA_hook);
+		jump_to(0x8c02d194, (uint32_t)projB_hook);
+		jump_to(0x8c039980, (uint32_t)dma_hook);
 	}
 	enter_game(0x8c021000);
 	return 0;
