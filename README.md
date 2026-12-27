@@ -52,3 +52,7 @@ free play is off).
 
 Shooting Love 2007, Exzeal and Trizeal are Triangle Service titles. This is an unofficial fan project, not affiliated
 with Triangle Service or Sega. You need your own copies of the games.
+
+## License
+
+The kit and its source are MIT licensed (see `LICENSE`). The games themselves are not part of this project.
