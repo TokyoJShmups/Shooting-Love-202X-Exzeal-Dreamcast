@@ -26,6 +26,7 @@
 
 static uint32_t outk __attribute__((section(".shim.bss")));
 static uint32_t frames __attribute__((section(".shim.bss")));
+static uint32_t shown __attribute__((section(".shim.bss")));
 
 S static uint32_t fbits(float f) { union { float f; uint32_t u; } x; x.f = f; return x.u; }
 
@@ -128,13 +129,14 @@ S uint32_t pvr_write(uint32_t reg, uint32_t val)
 		uint32_t xs = val & 0x3ff, mod = (val >> 20) & 0x3ff;
 		val = (val & 0xffc00u) | 319u | (mod == xs + 2 ? 321u : 1u) << 20;
 		break; }
-	case 0x50: case 0x54: return 1;                 /* the game's flips: we show our own buffers */
+	case 0x50: if (!shown) return 1; val = shown; break;          /* the game flips (at vblank): show our last turned frame */
+	case 0x54: if (!shown) return 1; val = shown + 1280; break;
 	case 0x14:                                      /* the game starts a frame: first show the last one, turned */
 		if (frames++ == 0) build_region();
 		else {
 			uint32_t out = outk ? OUT_B : OUT_A;
 			rotate_into(out);
-			PVR(0x50) = out; PVR(0x54) = out + 1280;
+			shown = out;                                /* displayed at the game's next flip */
 			outk ^= 1;
 		}
 		break;

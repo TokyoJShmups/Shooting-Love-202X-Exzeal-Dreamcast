@@ -2,6 +2,9 @@
    Dreamcast pad. Returns the choice; settings go to the byte block the shims read (0x8c017f00). */
 #include <stdint.h>
 #include "assets.h"
+#ifndef YOKO_DEFAULT
+#define YOKO_DEFAULT 1
+#endif
 #ifndef MENU_DEFAULT
 #define MENU_DEFAULT 0
 #endif
@@ -97,7 +100,7 @@ int menu(void)
 
 
 	volatile uint8_t *cfg = (volatile uint8_t *)0xac017f00;
-	int sel = MENU_DEFAULT, yoko = 1, free = 1;
+	int sel = MENU_DEFAULT, yoko = YOKO_DEFAULT, free = 1;
 	uint32_t prev = 0xffffffff, hold = 0;
 	draw_items(sel, yoko, free);
 	for (;;) {
