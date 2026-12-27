@@ -24,7 +24,6 @@
 #endif
 #define ISTNRM (*(volatile uint32_t *)0xa05f6900u)
 
-static uint32_t outk __attribute__((section(".shim.bss")));
 static uint32_t frames __attribute__((section(".shim.bss")));
 static uint32_t shown __attribute__((section(".shim.bss")));
 
@@ -56,20 +55,36 @@ S static void build_region(void)
 	}
 }
 
-/* draw the last game frame (in the texture) rotated into out */
-S static void rotate_into(uint32_t out)
+#define IML2 (*(volatile uint32_t *)0xa05f6910u)
+#define IML4 (*(volatile uint32_t *)0xa05f6920u)
+#define IML6 (*(volatile uint32_t *)0xa05f6930u)
+#define OURS ((1u << 0) | (1u << 1) | (1u << 2) | (1u << 7))   /* render done x3, opaque list end */
+
+static const uint16_t regs[] __attribute__((section(".shim.data"))) = { 0x20, 0x2c, 0x48, 0x4c, 0x60, 0x68, 0x6c, 0x7c, 0x88, 0x8c, 0x98, 0xe4, 0xf4 };
+enum { NREG = sizeof regs / sizeof regs[0] };
+static uint32_t save[NREG] __attribute__((section(".shim.bss")));
+static volatile uint32_t inflight; static uint32_t qready, rend_out, mask2, mask4, mask6, outk2;
+static uint32_t dq[64][2] __attribute__((section(".shim.bss")));
+static uint32_t ndq __attribute__((section(".shim.bss")));
+
+/* mask our render-done / list-end events from the CPU; on show, re-enable only those bits (the game changes
+   other mask bits as it goes, and those must be left as it set them) */
+S static void hide_bits(uint32_t b) { mask2 = IML2 & b; mask4 = IML4 & b; mask6 = IML6 & b; IML2 &= ~b; IML4 &= ~b; IML6 &= ~b; }
+#define hide_ours() hide_bits(OURS)
+S static void show_ours(void)  { IML2 |= mask2; IML4 |= mask4; IML6 |= mask6; }
+
+/* queue the turning quad in the TA (called when the game starts a render: the TA is idle then) */
+S static void submit_quad(void)
 {
-	static const uint16_t regs[] = { 0x20, 0x2c, 0x48, 0x4c, 0x60, 0x68, 0x6c, 0x7c, 0x88, 0x8c, 0x98, 0xe4, 0xf4,
-		0x124, 0x128, 0x12c, 0x130, 0x13c, 0x140, 0x164 };
-	enum { N = sizeof regs / sizeof regs[0] };
-	uint32_t save[N];
+	static const uint16_t tregs[] = { 0x124, 0x128, 0x12c, 0x130, 0x13c, 0x140, 0x164 };
+	uint32_t tsave[7];
 	uint32_t sr; __asm__ volatile ("stc sr, %0" : "=r"(sr));
-	__asm__ volatile ("ldc %0, sr" :: "r"(sr | 0xf0));                 /* no interrupts during the pass */
-	for (int i = 0; i < N; i++) save[i] = PVR(regs[i]);
+	__asm__ volatile ("ldc %0, sr" :: "r"(sr | 0xf0));
+	for (int i = 0; i < 7; i++) tsave[i] = PVR(tregs[i]);
+	uint32_t before = ISTNRM;
+	hide_ours();
 	volatile uint32_t *qacr = (volatile uint32_t *)0xff000038u;
 	uint32_t q0 = qacr[0], q1 = qacr[1];
-	uint32_t before = ISTNRM;
-	/* TA: our own buffers, one opaque list of 32-byte blocks over 20x15 tiles */
 	PVR(0x124) = OLB; PVR(0x128) = ISPB; PVR(0x12c) = OLB + 300 * 32; PVR(0x130) = ISPB + 0x1000;
 	PVR(0x13c) = 14u << 16 | 19u; PVR(0x140) = 1u;                     /* opaque: 8-word blocks, others off */
 	PVR(0x164) = OLB + 300 * 32;
@@ -79,8 +94,8 @@ S static void rotate_into(uint32_t out)
 	*mmucr = mmu & ~1u;                                                /* the game runs with the MMU on: store queues */
 	__asm__ volatile ("nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop");   /* use QACR only with it off */
 	qacr[0] = 0x10; qacr[1] = 0x10;                                    /* store queues -> TA FIFO (area 4) */
-	uint32_t hdr[8] = { 0x80000000u | TEXBIT << 3 | 1u << 1,             /* polygon, opaque, textured, packed colour */
-		7u << 29 | 1u << 26 | TEXBIT << 25,                                  /* ISP: always, no Z write, textured */
+	uint32_t hdr[8] = { 0x80000000u | 1u << 3 | 1u << 1,             /* polygon, opaque, textured, packed colour */
+		7u << 29 | 1u << 26 | 1u << 25,                                  /* ISP: always, no Z write, textured */
 		1u << 29 | 2u << 22 | 3u << 15 | 1u << 13 | 7u << 3 | 6u,        /* TSP: one/zero, no fog, clamp, bilinear, 1024x512 */
 		1u << 27 | 1u << 26 | 1u << 25 | (TEX64 >> 3), 0, 0, 0, 0 };    /* RGB565, scan order, stride */
 	ta_send(hdr);
@@ -90,16 +105,29 @@ S static void rotate_into(uint32_t out)
 	static const float tu[4] = { 640.f / 1024, 640.f / 1024, 0.f, 0.f }, tv[4] = { 0.f, 480.f / 512, 0.f, 480.f / 512 };
 	for (int i = 0; i < 4; i++) {
 		uint32_t v[8] = { 0xe0000000u | (i == 3 ? 1u << 28 : 0), fbits(sx[i]), fbits(sy[i]), fbits(1.0f),
-			fbits(tu[i]), fbits(tv[i]), TEXBIT ? 0xffffffffu : 0xffff0000u, 0 };
+			fbits(tu[i]), fbits(tv[i]), 0xffffffffu, 0 };
 		ta_send(v);
 	}
 	uint32_t eol[8] = { 0 };
 	ta_send(eol);                                                      /* end of list */
-	for (uint32_t n = 0; !(ISTNRM & (1u << 7)) && n < 20000; n++) ;   /* opaque list done (short wait) */
 	qacr[0] = q0; qacr[1] = q1;
 	*mmucr = mmu;
 	__asm__ volatile ("nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop");
-	/* render it into out */
+	for (uint32_t n = 0; !(ISTNRM & (1u << 7)) && n < 20000; n++) ;   /* opaque list done (short wait) */
+	ISTNRM = (1u << 7) & ~before;
+	show_ours();
+	for (int i = 0; i < 7; i++) PVR(tregs[i]) = tsave[i];
+	__asm__ volatile ("ldc %0, sr" :: "r"(sr));
+	qready = 1;
+}
+
+/* the game has just flipped: the PVR is idle and the texture holds the new frame. Start the turning pass and
+   return straight away; it finishes while the game works on its next frame. */
+S static void start_quad(uint32_t out)
+{
+	for (int i = 0; i < NREG; i++) save[i] = PVR(regs[i]);
+	hide_bits(7);                                   /* the game must not see our render-done (only that: it keeps
+	                                                   building its next frame meanwhile and needs its list-end events) */
 	PVR(0x20) = PBASE; PVR(0x2c) = RGN;
 	PVR(0x48) = 1;                                  /* RGB565 */
 	PVR(0x4c) = 1280 / 8;
@@ -111,14 +139,57 @@ S static void rotate_into(uint32_t out)
 	PVR(0x98) = save[10] & ~1u;
 	PVR(0xe4) = (save[11] & ~31u) | (640 / 32);     /* texture stride */
 	PVR(0xf4) = 0x400;                              /* no scaling */
-	PVR(0x14) = 1;                                  /* start render */
-	for (uint32_t n = 0; !(ISTNRM & (1u << 2)) && n < 4000000; n++) ;   /* render done */
-	ISTNRM = ((1u << 2) | (1u << 1) | (1u << 0) | (1u << 7)) & ~before;   /* clear our events, not the game's */
-	for (int i = 0; i < N; i++) PVR(regs[i]) = save[i];
-	__asm__ volatile ("ldc %0, sr" :: "r"(sr));
+	rend_out = out; inflight = 1; qready = 0; ndq = 0;
+	PVR(0x14) = 1;
 }
 
+/* if the turning pass is done: put the game's registers back (plus any it wrote meanwhile) */
+S static int finish_quad(int wait)
+{
+	if (!inflight) return 1;
+	if (!(ISTNRM & (1u << 2))) {                  /* masked from the CPU, so only we look at it */
+		if (!wait) return 0;
+		for (uint32_t n = 0; !(ISTNRM & (1u << 2)) && n < 4000000; n++) ;
+	}
+	ISTNRM = (1u << 0) | (1u << 1) | (1u << 2);
+	show_ours();
+	for (int i = 0; i < NREG; i++) PVR(regs[i]) = save[i];
+	for (uint32_t i = 0; i < ndq; i++) PVR(dq[i][0]) = dq[i][1];
+	ndq = 0; inflight = 0;
+	shown = rend_out;
+	return 1;
+}
+
+/* replaces the system library's interrupt chain caller (0x8C030864: r4 = event code; it calls every handler
+   registered for that event). Event 0x920 is "render done" for the game's frame: the PVR is idle from then on
+   while the CPU is still building the next frame, so that is when the turning pass runs; it costs the game
+   nothing. Our own pass's render-done is masked, so it never comes through here. */
+struct chain { void (*fn)(uint32_t); struct chain *next; uint32_t arg; };
+S uint32_t chain_hook(uint32_t code)
+{
+	if (code == 0x920 && !inflight && qready) { start_quad(outk2 ? OUT_B : OUT_A); outk2 ^= 1; }
+	struct chain *c = *(struct chain **)(0x8c15d2a4u + ((uint32_t)((int32_t)(int16_t)code >> 4) << 2));
+	for (; c; c = c->next) c->fn(c->arg);
+	return 0;
+}
+
+S static int core_reg(uint32_t r)
+{
+	switch (r) { case 0x14: case 0x20: case 0x2c: case 0x48: case 0x4c: case 0x60: case 0x64: case 0x68: case 0x6c:
+	case 0x7c: case 0x88: case 0x8c: case 0x98: case 0xe4: case 0xf4: return 1; }
+	return 0;
+}
+
+S static uint32_t pvr_write_(uint32_t reg, uint32_t val);
 S uint32_t pvr_write(uint32_t reg, uint32_t val)
+{
+	uint32_t sr; __asm__ volatile ("stc sr, %0" : "=r"(sr));
+	__asm__ volatile ("ldc %0, sr" :: "r"(sr | 0xf0));
+	pvr_write_(reg, val);
+	__asm__ volatile ("ldc %0, sr" :: "r"(sr));
+	return 1;
+}
+S static uint32_t pvr_write_(uint32_t reg, uint32_t val)
 {
 	switch (reg) {
 	case 0x48: val = (val & 8) | 1; break;          /* FB_W_CTRL: the game renders RGB565 into the texture */
@@ -129,17 +200,21 @@ S uint32_t pvr_write(uint32_t reg, uint32_t val)
 		uint32_t xs = val & 0x3ff, mod = (val >> 20) & 0x3ff;
 		val = (val & 0xffc00u) | 319u | (mod == xs + 2 ? 321u : 1u) << 20;
 		break; }
-	case 0x50: if (!shown) return 1; val = shown; break;          /* the game flips (at vblank): show our last turned frame */
+	case 0x50:                                      /* the game flips (in its vblank interrupt: never wait here) */
+		finish_quad(0);
+		if (inflight) shown = rend_out;             /* the pass is far shorter than the vertical blank */
+		if (!shown) return 1;
+		val = shown; break;
 	case 0x54: if (!shown) return 1; val = shown + 1280; break;
-	case 0x14:                                      /* the game starts a frame: first show the last one, turned */
+	case 0x14:                                      /* the game starts a frame */
+		finish_quad(1);
 		if (frames++ == 0) build_region();
-		else {
-			uint32_t out = outk ? OUT_B : OUT_A;
-			rotate_into(out);
-			shown = out;                                /* displayed at the game's next flip */
-			outk ^= 1;
-		}
+		submit_quad();                              /* the TA is idle now: queue next frame's turning quad */
 		break;
+	}
+	if (core_reg(reg) && !finish_quad(0)) {
+		if (ndq < 64) { dq[ndq][0] = reg; dq[ndq][1] = val; ndq++; }   /* the turning pass is still drawing */
+		return 1;
 	}
 	PVR(reg) = val;
 	return 1;
