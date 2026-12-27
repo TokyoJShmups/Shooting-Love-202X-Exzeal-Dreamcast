@@ -1,0 +1,12 @@
+*.o
+*.elf
+src/loader/1ST_READ.BIN
+src/loader/assets.h
+*.zip
+*.chd
+*.cdi
+*.gdi
+*.iso
+*.dat
+track0*
+Shooting Love 202X/
